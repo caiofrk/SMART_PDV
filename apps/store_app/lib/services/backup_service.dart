@@ -1,5 +1,5 @@
 import 'dart:io';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 import 'database_helper.dart';
 
@@ -12,7 +12,7 @@ class BackupService {
       if (await file.exists()) {
         if (!context.mounted) return;
         final box = context.findRenderObject() as RenderBox?;
-        
+
         await SharePlus.instance.share(
           ShareParams(
             files: [XFile(dbPath)],
@@ -28,9 +28,9 @@ class BackupService {
       }
     } catch (e) {
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Erro ao exportar backup: $e')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Erro ao exportar backup: $e')));
     }
   }
 }

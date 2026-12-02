@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../models/sale.dart';
 import '../services/database_helper.dart';
 import '../services/sync_service.dart';

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'inventory_screen.dart';
 import 'add_product_screen.dart';
@@ -70,11 +70,14 @@ class _HomeScreenState extends State<HomeScreen> {
                             final messenger = ScaffoldMessenger.of(context);
                             messenger.showSnackBar(
                               const SnackBar(
-                                content: Text('Iniciando sincronização com a nuvem...'),
+                                content: Text(
+                                  'Iniciando sincronização com a nuvem...',
+                                ),
                                 duration: Duration(seconds: 1),
                               ),
                             );
-                            final success = await SyncService.instance.syncDelta();
+                            final success = await SyncService.instance
+                                .syncDelta();
                             if (context.mounted) {
                               messenger.showSnackBar(
                                 SnackBar(
@@ -83,8 +86,9 @@ class _HomeScreenState extends State<HomeScreen> {
                                         ? 'Nuvem atualizada com sucesso!'
                                         : 'Aviso: Falha ao sincronizar. Tentaremos novamente em breve.',
                                   ),
-                                  backgroundColor:
-                                      success ? Colors.green : Colors.orange,
+                                  backgroundColor: success
+                                      ? Colors.green
+                                      : Colors.orange,
                                 ),
                               );
                             }
@@ -291,7 +295,9 @@ class _HomeScreenState extends State<HomeScreen> {
           'Gerencie sua tabacaria com facilidade',
           style: GoogleFonts.outfit(
             fontSize: 14,
-            color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6),
+            color: Theme.of(
+              context,
+            ).colorScheme.onSurface.withValues(alpha: 0.6),
           ),
         ),
       ],

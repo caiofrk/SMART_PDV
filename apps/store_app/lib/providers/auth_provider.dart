@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' as sb;
 import 'package:shared/shared.dart';
 
@@ -21,12 +21,14 @@ class AuthProvider with ChangeNotifier {
       final sb.Session? session = data.session;
 
       if (session != null) {
-        final roleMeta = session.user.appMetadata['role'] ??
+        final roleMeta =
+            session.user.appMetadata['role'] ??
             session.user.userMetadata?['role'];
         // Default to admin for authenticated store personnel unless explicitly flagged as employee
         final role = roleMeta == 'employee' ? 'employee' : 'admin';
 
-        final displayName = session.user.userMetadata?['full_name'] ??
+        final displayName =
+            session.user.userMetadata?['full_name'] ??
             session.user.userMetadata?['name'] ??
             session.user.email?.split('@').first ??
             'User';

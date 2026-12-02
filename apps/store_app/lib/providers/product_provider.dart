@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared/shared.dart';
 import '../services/database_helper.dart';
 import '../services/sync_service.dart';
@@ -41,7 +41,7 @@ class ProductProvider with ChangeNotifier {
     ]);
 
     _products = results[0] as List<Product>;
-    _categories = results[1] as List<String>;
+    _categories = results[1];
 
     _isLoading = false;
     notifyListeners();

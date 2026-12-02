@@ -52,7 +52,7 @@ class Product {
     };
   }
 
-  factory Product.fromMap(Map<String, dynamic> map) {
+  Product.fromMap(Map<String, dynamic> map) {
     double parsedPrice = 0.0;
     if (map['price'] != null) {
       if (map['price'] is num) {

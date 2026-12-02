@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
@@ -141,7 +141,9 @@ class _AddProductScreenState extends State<AddProductScreen>
       ScaffoldMessenger.of(context).hideCurrentSnackBar();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Produto "${existingProduct.name}" reconhecido. Altere os dados e salve para atualizar.'),
+          content: Text(
+            'Produto "${existingProduct.name}" reconhecido. Altere os dados e salve para atualizar.',
+          ),
           backgroundColor: Colors.indigo,
           duration: const Duration(seconds: 3),
         ),
@@ -179,7 +181,9 @@ class _AddProductScreenState extends State<AddProductScreen>
 
   void _saveProduct() async {
     if (_formKey.currentState!.validate()) {
-      final barcode = _barcodeController.text.trim().isEmpty ? null : _barcodeController.text.trim();
+      final barcode = _barcodeController.text.trim().isEmpty
+          ? null
+          : _barcodeController.text.trim();
       final parsedPrice = _parsePrice(_priceController.text);
       final stock = int.tryParse(_stockController.text.trim()) ?? 0;
       final provider = context.read<ProductProvider>();
@@ -232,7 +236,11 @@ class _AddProductScreenState extends State<AddProductScreen>
 
   double _parsePrice(String text) {
     if (text.isEmpty) return 0.0;
-    String cleaned = text.replaceAll('R\$', '').replaceAll(' ', '').replaceAll('\u00a0', '').trim();
+    String cleaned = text
+        .replaceAll('R\$', '')
+        .replaceAll(' ', '')
+        .replaceAll('\u00a0', '')
+        .trim();
     if (cleaned.isEmpty) return 0.0;
 
     if (cleaned.contains('.') && cleaned.contains(',')) {
@@ -509,7 +517,9 @@ class _AddProductScreenState extends State<AddProductScreen>
       child: Container(
         height: 200,
         decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
+          color: Theme.of(
+            context,
+          ).colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
           borderRadius: BorderRadius.circular(16),
           border: Border.all(
             color: Theme.of(context).colorScheme.outline.withValues(alpha: 0.5),

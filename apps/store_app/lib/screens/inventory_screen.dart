@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import '../providers/product_provider.dart';
@@ -96,7 +96,9 @@ class _InventoryScreenState extends State<InventoryScreen> {
               labelStyle: TextStyle(
                 color: isSelected
                     ? Theme.of(context).colorScheme.primary
-                    : Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.7),
+                    : Theme.of(
+                        context,
+                      ).colorScheme.onSurface.withValues(alpha: 0.7),
                 fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
               ),
             ),
@@ -142,7 +144,9 @@ class _InventoryScreenState extends State<InventoryScreen> {
                 margin: const EdgeInsets.only(top: 4, bottom: 4),
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                 decoration: BoxDecoration(
-                  color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.1),
+                  color: Theme.of(
+                    context,
+                  ).colorScheme.primary.withValues(alpha: 0.1),
                   borderRadius: BorderRadius.circular(4),
                 ),
                 child: Text(
@@ -193,7 +197,11 @@ class _InventoryScreenState extends State<InventoryScreen> {
 
   double _parsePrice(String text) {
     if (text.isEmpty) return 0.0;
-    String cleaned = text.replaceAll('R\$', '').replaceAll(' ', '').replaceAll('\u00a0', '').trim();
+    String cleaned = text
+        .replaceAll('R\$', '')
+        .replaceAll(' ', '')
+        .replaceAll('\u00a0', '')
+        .trim();
     if (cleaned.isEmpty) return 0.0;
 
     if (cleaned.contains('.') && cleaned.contains(',')) {
@@ -233,7 +241,9 @@ class _InventoryScreenState extends State<InventoryScreen> {
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setDialogState) {
-          final categories = context.read<ProductProvider>().categories
+          final categories = context
+              .read<ProductProvider>()
+              .categories
               .where((c) => c != 'Todos')
               .toList();
 
@@ -258,7 +268,9 @@ class _InventoryScreenState extends State<InventoryScreen> {
                     const SizedBox(height: 16),
                     TextFormField(
                       controller: priceController,
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
                       decoration: const InputDecoration(
                         labelText: 'Preço (R\$)',
                         prefixIcon: Icon(Icons.attach_money),
@@ -295,9 +307,13 @@ class _InventoryScreenState extends State<InventoryScreen> {
                         border: OutlineInputBorder(),
                       ),
                       items: categories
-                          .map((cat) => DropdownMenuItem(value: cat, child: Text(cat)))
+                          .map(
+                            (cat) =>
+                                DropdownMenuItem(value: cat, child: Text(cat)),
+                          )
                           .toList(),
-                      onChanged: (val) => setDialogState(() => selectedCategory = val),
+                      onChanged: (val) =>
+                          setDialogState(() => selectedCategory = val),
                     ),
                   ],
                 ),
@@ -322,7 +338,9 @@ class _InventoryScreenState extends State<InventoryScreen> {
                     context.read<ProductProvider>().updateProduct(updated);
                     Navigator.pop(context);
                     ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Produto atualizado com sucesso!')),
+                      const SnackBar(
+                        content: Text('Produto atualizado com sucesso!'),
+                      ),
                     );
                   }
                 },

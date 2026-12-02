@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import '../providers/product_provider.dart';
 import '../screens/inventory_screen.dart';
@@ -44,7 +44,10 @@ class LowStockAlert extends StatelessWidget {
                     color: Colors.red.shade100,
                     shape: BoxShape.circle,
                   ),
-                  child: Icon(Icons.warning_amber_rounded, color: Colors.red.shade700),
+                  child: Icon(
+                    Icons.warning_amber_rounded,
+                    color: Colors.red.shade700,
+                  ),
                 ),
                 const SizedBox(width: 16),
                 Expanded(
@@ -61,7 +64,10 @@ class LowStockAlert extends StatelessWidget {
                       ),
                       Text(
                         '$count ${count == 1 ? "produto está" : "produtos estão"} com estoque insuficiente.',
-                        style: TextStyle(color: Colors.red.shade800, fontSize: 13),
+                        style: TextStyle(
+                          color: Colors.red.shade800,
+                          fontSize: 13,
+                        ),
                       ),
                     ],
                   ),
