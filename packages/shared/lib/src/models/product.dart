@@ -16,14 +16,18 @@ class Product {
     required this.name,
     this.barcode,
     required this.price,
-    required this.cost,
-    required this.expenses,
-    required this.taxes,
-    required this.margin,
+    this.cost = 0.0,
+    this.expenses = 0.0,
+    this.taxes = 0.0,
+    this.margin = 0.0,
     required this.stockQuantity,
     this.imagePath,
     this.category,
   });
+
+  double get totalCost => cost + expenses + taxes;
+  double get profit => price - totalCost;
+  double get marginPercentage => totalCost > 0 ? (profit / totalCost) * 100 : 0.0;
 
   Map<String, dynamic> toMap() {
     return {
@@ -34,32 +38,19 @@ class Product {
       'stockQuantity': stockQuantity,
       'imagePath': imagePath,
       'category': category,
-      // new fields
       'cost': cost,
       'expenses': expenses,
       'taxes': taxes,
       'margin': margin,
     };
   }
-    return {
-      'id': id,
-      'name': name,
-      'barcode': barcode,
-      'price': price,
-      'stockQuantity': stockQuantity,
-      'imagePath': imagePath,
-      'category': category,
-    };
-  }
 
-  Product.fromMap(Map<String, dynamic> map) {
-    double parsedPrice = 0.0;
-    if (map['price'] != null) {
-      if (map['price'] is num) {
-        parsedPrice = (map['price'] as num).toDouble();
-      } else if (map['price'] is String) {
-        parsedPrice = double.tryParse(map['price']) ?? 0.0;
-      }
+  factory Product.fromMap(Map<String, dynamic> map) {
+    double parseDouble(dynamic value) {
+      if (value == null) return 0.0;
+      if (value is num) return value.toDouble();
+      if (value is String) return double.tryParse(value) ?? 0.0;
+      return 0.0;
     }
 
     int parsedStock = 0;
@@ -78,7 +69,11 @@ class Product {
       id: map['id'] != null ? int.tryParse(map['id'].toString()) : null,
       name: map['name']?.toString() ?? '',
       barcode: map['barcode']?.toString(),
-      price: parsedPrice,
+      price: parseDouble(map['price']),
+      cost: parseDouble(map['cost']),
+      expenses: parseDouble(map['expenses']),
+      taxes: parseDouble(map['taxes']),
+      margin: parseDouble(map['margin']),
       stockQuantity: parsedStock,
       imagePath: imageVal?.toString(),
       category: map['category']?.toString(),
@@ -90,6 +85,10 @@ class Product {
     String? name,
     String? barcode,
     double? price,
+    double? cost,
+    double? expenses,
+    double? taxes,
+    double? margin,
     int? stockQuantity,
     String? imagePath,
     String? category,
@@ -99,6 +98,10 @@ class Product {
       name: name ?? this.name,
       barcode: barcode ?? this.barcode,
       price: price ?? this.price,
+      cost: cost ?? this.cost,
+      expenses: expenses ?? this.expenses,
+      taxes: taxes ?? this.taxes,
+      margin: margin ?? this.margin,
       stockQuantity: stockQuantity ?? this.stockQuantity,
       imagePath: imagePath ?? this.imagePath,
       category: category ?? this.category,

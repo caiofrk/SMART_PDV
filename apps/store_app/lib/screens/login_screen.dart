@@ -22,6 +22,7 @@ class _LoginScreenState extends State<LoginScreen> {
       _passwordController.text,
     );
 
+    if (!mounted) return;
     if (success) {
       // Navigation is handled by main.dart based on stream/state
     } else {
@@ -168,7 +169,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                         try {
                                           await auth.loginWithGoogle();
                                         } catch (e) {
-                                          if (mounted) {
+                                          if (context.mounted) {
                                             ScaffoldMessenger.of(
                                               context,
                                             ).showSnackBar(

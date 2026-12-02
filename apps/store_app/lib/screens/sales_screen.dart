@@ -303,7 +303,7 @@ class _SalesScreenState extends State<SalesScreen> {
                               items: sale.items,
                             );
 
-                            if (mounted) {
+                            if (context.mounted) {
                               ScaffoldMessenger.of(context).showSnackBar(
                                 const SnackBar(
                                   content: Text(
@@ -341,7 +341,7 @@ class _SalesScreenState extends State<SalesScreen> {
                               });
                             }
                           } catch (e) {
-                            if (mounted) {
+                            if (context.mounted) {
                               ScaffoldMessenger.of(context).showSnackBar(
                                 SnackBar(
                                   content: Text('Erro ao finalizar venda: $e'),

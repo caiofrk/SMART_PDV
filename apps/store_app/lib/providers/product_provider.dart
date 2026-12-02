@@ -41,7 +41,7 @@ class ProductProvider with ChangeNotifier {
     ]);
 
     _products = results[0] as List<Product>;
-    _categories = results[1];
+    _categories = results[1] as List<String>;
 
     _isLoading = false;
     notifyListeners();

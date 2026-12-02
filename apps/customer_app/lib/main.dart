@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:shared/shared.dart';
@@ -119,7 +119,9 @@ class _CatalogScreenState extends State<CatalogScreen> {
                     Expanded(
                       child: Container(
                         color: Colors.grey[900],
-                        child: product.imagePath != null && product.imagePath!.isNotEmpty
+                        child:
+                            product.imagePath != null &&
+                                product.imagePath!.isNotEmpty
                             ? Image.network(
                                 product.imagePath!,
                                 fit: BoxFit.cover,
@@ -129,7 +131,11 @@ class _CatalogScreenState extends State<CatalogScreen> {
                                   color: Colors.grey,
                                 ),
                               )
-                            : const Icon(Icons.inventory_2_outlined, size: 48, color: Colors.grey),
+                            : const Icon(
+                                Icons.inventory_2_outlined,
+                                size: 48,
+                                color: Colors.grey,
+                              ),
                       ),
                     ),
                     Padding(
@@ -137,12 +143,18 @@ class _CatalogScreenState extends State<CatalogScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          if (product.category != null && product.category!.isNotEmpty)
+                          if (product.category != null &&
+                              product.category!.isNotEmpty)
                             Container(
                               margin: const EdgeInsets.only(bottom: 4),
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2,
+                              ),
                               decoration: BoxDecoration(
-                                color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.15),
+                                color: Theme.of(
+                                  context,
+                                ).colorScheme.primary.withValues(alpha: 0.15),
                                 borderRadius: BorderRadius.circular(4),
                               ),
                               child: Text(
@@ -156,7 +168,10 @@ class _CatalogScreenState extends State<CatalogScreen> {
                             ),
                           Text(
                             product.name,
-                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 14,
+                            ),
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                           ),
@@ -177,7 +192,9 @@ class _CatalogScreenState extends State<CatalogScreen> {
                                 style: TextStyle(
                                   fontSize: 11,
                                   fontWeight: FontWeight.w600,
-                                  color: inStock ? Colors.greenAccent : Colors.redAccent,
+                                  color: inStock
+                                      ? Colors.greenAccent
+                                      : Colors.redAccent,
                                 ),
                               ),
                             ],

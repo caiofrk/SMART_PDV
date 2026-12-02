@@ -24,9 +24,10 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     // Load products on home to check for low stock alerts
-    Future.microtask(
-      () => context.read<ProductProvider>().fetchAndSetProducts(),
-    );
+    Future.microtask(() {
+      if (!mounted) return;
+      context.read<ProductProvider>().fetchAndSetProducts();
+    });
     SyncService.instance.startPeriodicSync();
   }
 

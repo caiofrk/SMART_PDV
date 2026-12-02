@@ -78,7 +78,7 @@ class _CategoryManagementScreenState extends State<CategoryManagementScreen> {
       ),
     );
 
-    if (confirmResult == true) {
+    if (confirmResult == true && mounted) {
       await context.read<ProductProvider>().removeCategory(name);
       if (mounted) {
         ScaffoldMessenger.of(
@@ -113,7 +113,7 @@ class _CategoryManagementScreenState extends State<CategoryManagementScreen> {
       ),
     );
 
-    if (newName != null && newName.isNotEmpty && newName != oldName) {
+    if (newName != null && newName.isNotEmpty && newName != oldName && mounted) {
       try {
         await context.read<ProductProvider>().renameCategory(oldName, newName);
         if (mounted) {

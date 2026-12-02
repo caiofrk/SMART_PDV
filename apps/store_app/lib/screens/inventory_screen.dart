@@ -16,9 +16,10 @@ class _InventoryScreenState extends State<InventoryScreen> {
   @override
   void initState() {
     super.initState();
-    Future.microtask(
-      () => context.read<ProductProvider>().fetchAndSetProducts(),
-    );
+    Future.microtask(() {
+      if (!mounted) return;
+      context.read<ProductProvider>().fetchAndSetProducts();
+    });
   }
 
   @override

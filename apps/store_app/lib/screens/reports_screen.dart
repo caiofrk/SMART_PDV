@@ -16,7 +16,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
   @override
   void initState() {
     super.initState();
-    Future.microtask(() => context.read<SalesProvider>().fetchSalesHistory());
+    Future.microtask(() {
+      if (!mounted) return;
+      context.read<SalesProvider>().fetchSalesHistory();
+    });
   }
 
   @override
