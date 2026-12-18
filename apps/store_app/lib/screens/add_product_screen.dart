@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
@@ -6,7 +8,6 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:provider/provider.dart';
 import 'package:shared/shared.dart';
 import '../providers/product_provider.dart';
-import 'dart:io';
 import '../services/ocr_service.dart';
 import 'live_ocr_scanner_screen.dart';
 
@@ -31,6 +32,8 @@ class _AddProductScreenState extends State<AddProductScreen>
   final _picker = ImagePicker();
 
   bool _isOcrLoading = false;
+  bool _showScanSuccess = false;
+  Timer? _scanFeedbackTimer;
   final MobileScannerController _scannerController = MobileScannerController(
     formats: [
       BarcodeFormat.ean13,
@@ -49,6 +52,7 @@ class _AddProductScreenState extends State<AddProductScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _scanFeedbackTimer?.cancel();
     _scannerController.dispose();
     _nameController.dispose();
     _barcodeController.dispose();
@@ -107,9 +111,27 @@ class _AddProductScreenState extends State<AddProductScreen>
     setState(() => _isOcrLoading = false);
   }
 
-  void _handleDetectedBarcode(String barcode) async {
+  void _triggerScanFeedback({bool vibrate = true}) {
+    if (vibrate) {
+      HapticFeedback.vibrate();
+    }
+    _scanFeedbackTimer?.cancel();
+    setState(() {
+      _showScanSuccess = true;
+    });
+    _scanFeedbackTimer = Timer(const Duration(milliseconds: 1200), () {
+      if (mounted) {
+        setState(() {
+          _showScanSuccess = false;
+        });
+      }
+    });
+  }
+
+  void _handleDetectedBarcode(String barcode, {bool vibrate = true}) async {
     if (barcode == _barcodeController.text) return; // Ignore if same
 
+    _triggerScanFeedback(vibrate: vibrate);
     setState(() {
       _barcodeController.text = barcode;
     });
@@ -119,7 +141,9 @@ class _AddProductScreenState extends State<AddProductScreen>
       barcode,
     );
 
-    if (existingProduct != null && mounted) {
+    if (!mounted) return;
+
+    if (existingProduct != null) {
       setState(() {
         _existingProductId = existingProduct.id;
         if (_nameController.text.isEmpty) {
@@ -143,6 +167,15 @@ class _AddProductScreenState extends State<AddProductScreen>
           duration: const Duration(seconds: 3),
         ),
       );
+    } else {
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Código de barras $barcode capturado!'),
+          backgroundColor: Colors.green.shade700,
+          duration: const Duration(seconds: 2),
+        ),
+      );
     }
   }
 
@@ -153,7 +186,7 @@ class _AddProductScreenState extends State<AddProductScreen>
     );
 
     if (barcode != null) {
-      _handleDetectedBarcode(barcode);
+      _handleDetectedBarcode(barcode, vibrate: false);
     }
   }
 
@@ -272,23 +305,27 @@ class _AddProductScreenState extends State<AddProductScreen>
             children: [
               // 1. Quick Scan at the top
               // 1. Live Scanner Frame
-              Container(
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 200),
                 height: 220,
                 decoration: BoxDecoration(
                   color: Colors.black,
                   borderRadius: BorderRadius.circular(16),
                   border: Border.all(
-                    color: Theme.of(context).colorScheme.primary,
-                    width: 2,
+                    color: _showScanSuccess
+                        ? Colors.greenAccent
+                        : Theme.of(context).colorScheme.primary,
+                    width: _showScanSuccess ? 3 : 2,
                   ),
                 ),
                 child: ClipRRect(
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(13),
                   child: Stack(
                     children: [
                       MobileScanner(
                         controller: _scannerController,
                         onDetect: (capture) {
+                          if (capture.barcodes.isEmpty) return;
                           final barcode = capture.barcodes.first.rawValue;
                           if (barcode != null) {
                             _handleDetectedBarcode(barcode);
@@ -297,15 +334,40 @@ class _AddProductScreenState extends State<AddProductScreen>
                       ),
                       // Scanner Overlay Frame
                       Center(
-                        child: Container(
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 200),
                           width: 200,
                           height: 120,
                           decoration: BoxDecoration(
+                            color: _showScanSuccess
+                                ? Colors.greenAccent.withValues(alpha: 0.15)
+                                : Colors.transparent,
                             border: Border.all(
-                              color: Colors.cyanAccent,
-                              width: 2,
+                              color: _showScanSuccess
+                                  ? Colors.greenAccent
+                                  : Colors.cyanAccent,
+                              width: _showScanSuccess ? 3 : 2,
                             ),
                             borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                      ),
+                      // Visual Scan Success Flash Overlay
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          child: AnimatedOpacity(
+                            opacity: _showScanSuccess ? 1.0 : 0.0,
+                            duration: const Duration(milliseconds: 200),
+                            child: Container(
+                              color: Colors.green.withValues(alpha: 0.35),
+                              child: const Center(
+                                child: Icon(
+                                  Icons.check_circle,
+                                  color: Colors.white,
+                                  size: 64,
+                                ),
+                              ),
+                            ),
                           ),
                         ),
                       ),
@@ -330,18 +392,23 @@ class _AddProductScreenState extends State<AddProductScreen>
                         left: 0,
                         right: 0,
                         child: Center(
-                          child: Container(
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 200),
                             padding: const EdgeInsets.symmetric(
                               horizontal: 12,
                               vertical: 4,
                             ),
                             decoration: BoxDecoration(
-                              color: Colors.black54,
+                              color: _showScanSuccess
+                                  ? Colors.green.shade700
+                                  : Colors.black54,
                               borderRadius: BorderRadius.circular(8),
                             ),
-                            child: const Text(
-                              'ALINHE O CÓDIGO AQUI',
-                              style: TextStyle(
+                            child: Text(
+                              _showScanSuccess
+                                  ? 'CÓDIGO CAPTURADO!'
+                                  : 'ALINHE O CÓDIGO AQUI',
+                              style: const TextStyle(
                                 color: Colors.white,
                                 fontSize: 10,
                                 fontWeight: FontWeight.bold,
@@ -420,10 +487,16 @@ class _AddProductScreenState extends State<AddProductScreen>
                   Expanded(
                     child: TextFormField(
                       controller: _barcodeController,
-                      decoration: const InputDecoration(
+                      decoration: InputDecoration(
                         labelText: 'Código de Barras',
-                        prefixIcon: Icon(Icons.qr_code_scanner),
-                        border: OutlineInputBorder(),
+                        prefixIcon: const Icon(Icons.qr_code_scanner),
+                        suffixIcon: _showScanSuccess
+                            ? const Icon(
+                                Icons.check_circle,
+                                color: Colors.greenAccent,
+                              )
+                            : null,
+                        border: const OutlineInputBorder(),
                       ),
                       onChanged: (val) => setState(() {}),
                     ),
@@ -566,6 +639,8 @@ class _BarcodeScannerScreenState extends State<BarcodeScannerScreen>
     detectionSpeed: DetectionSpeed.normal,
   );
 
+  bool _hasScanned = false;
+
   @override
   void initState() {
     super.initState();
@@ -608,18 +683,57 @@ class _BarcodeScannerScreenState extends State<BarcodeScannerScreen>
           ),
         ],
       ),
-      body: MobileScanner(
-        controller: controller,
-        onDetect: (capture) {
-          final List<Barcode> barcodes = capture.barcodes;
-          if (barcodes.isNotEmpty) {
-            final String? code = barcodes.first.rawValue;
-            if (code != null) {
-              controller.stop();
-              Navigator.pop(context, code);
-            }
-          }
-        },
+      body: Stack(
+        children: [
+          MobileScanner(
+            controller: controller,
+            onDetect: (capture) async {
+              if (_hasScanned) return;
+              final List<Barcode> barcodes = capture.barcodes;
+              if (barcodes.isNotEmpty) {
+                final String? code = barcodes.first.rawValue;
+                if (code != null) {
+                  setState(() => _hasScanned = true);
+                  HapticFeedback.vibrate();
+                  await controller.stop();
+                  await Future.delayed(const Duration(milliseconds: 300));
+                  if (context.mounted) {
+                    Navigator.pop(context, code);
+                  }
+                }
+              }
+            },
+          ),
+          Center(
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 200),
+              width: 250,
+              height: 150,
+              decoration: BoxDecoration(
+                border: Border.all(
+                  color: _hasScanned ? Colors.greenAccent : Colors.cyanAccent,
+                  width: _hasScanned ? 3 : 2,
+                ),
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+          ),
+          if (_hasScanned)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: Container(
+                  color: Colors.green.withValues(alpha: 0.4),
+                  child: const Center(
+                    child: Icon(
+                      Icons.check_circle,
+                      color: Colors.white,
+                      size: 80,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }
