@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared/shared.dart';
 import '../services/database_helper.dart';
@@ -53,6 +54,7 @@ class ProductProvider with ChangeNotifier {
       _categories.add(name);
       _categories.sort();
       notifyListeners();
+      unawaited(SyncService.instance.syncDelta());
     } catch (e) {
       rethrow;
     }
@@ -65,6 +67,8 @@ class ProductProvider with ChangeNotifier {
       _selectedCategory = 'Todos';
     }
     notifyListeners();
+    SyncService.instance.updatePendingCount();
+    unawaited(SyncService.instance.syncDelta());
   }
 
   Future<void> renameCategory(String oldName, String newName) async {
@@ -83,6 +87,8 @@ class ProductProvider with ChangeNotifier {
         }
       }
       notifyListeners();
+      SyncService.instance.updatePendingCount();
+      unawaited(SyncService.instance.syncDelta());
     }
   }
 
@@ -92,6 +98,7 @@ class ProductProvider with ChangeNotifier {
     _products.add(newProduct);
     notifyListeners();
     SyncService.instance.updatePendingCount();
+    unawaited(SyncService.instance.syncDelta());
   }
 
   Future<void> updateProduct(Product product) async {
@@ -101,6 +108,7 @@ class ProductProvider with ChangeNotifier {
       _products[index] = product;
       notifyListeners();
       SyncService.instance.updatePendingCount();
+      unawaited(SyncService.instance.syncDelta());
     }
   }
 
@@ -109,6 +117,7 @@ class ProductProvider with ChangeNotifier {
     _products.removeWhere((p) => p.id == id);
     notifyListeners();
     SyncService.instance.updatePendingCount();
+    unawaited(SyncService.instance.syncDelta());
   }
 
   Future<Product?> findByBarcode(String barcode) async {

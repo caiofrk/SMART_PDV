@@ -1,9 +1,10 @@
+import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
-import '../providers/product_provider.dart';
 import 'package:shared/shared.dart';
-import 'dart:io';
+import '../providers/product_provider.dart';
+import '../services/sync_service.dart';
 
 class InventoryScreen extends StatefulWidget {
   const InventoryScreen({super.key});
@@ -36,35 +37,50 @@ class _InventoryScreenState extends State<InventoryScreen> {
             children: [
               _buildCategoryFilters(provider),
               Expanded(
-                child: provider.products.isEmpty
-                    ? Center(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
+                child: RefreshIndicator(
+                  onRefresh: () async {
+                    await SyncService.instance.syncDelta();
+                    if (context.mounted) {
+                      await provider.fetchAndSetProducts();
+                    }
+                  },
+                  child: provider.products.isEmpty
+                      ? ListView(
+                          physics: const AlwaysScrollableScrollPhysics(),
                           children: [
-                            Icon(
-                              Icons.inventory_2_outlined,
-                              size: 80,
-                              color: Colors.grey.shade300,
-                            ),
-                            const SizedBox(height: 16),
-                            Text(
-                              'Nenhum produto nesta categoria',
-                              style: TextStyle(
-                                color: Colors.grey.shade500,
-                                fontSize: 18,
+                            const SizedBox(height: 120),
+                            Center(
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(
+                                    Icons.inventory_2_outlined,
+                                    size: 80,
+                                    color: Colors.grey.shade300,
+                                  ),
+                                  const SizedBox(height: 16),
+                                  Text(
+                                    'Nenhum produto nesta categoria',
+                                    style: TextStyle(
+                                      color: Colors.grey.shade500,
+                                      fontSize: 18,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                           ],
+                        )
+                      : ListView.builder(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          padding: const EdgeInsets.all(16),
+                          itemCount: provider.products.length,
+                          itemBuilder: (context, index) {
+                            final product = provider.products[index];
+                            return _buildProductCard(product);
+                          },
                         ),
-                      )
-                    : ListView.builder(
-                        padding: const EdgeInsets.all(16),
-                        itemCount: provider.products.length,
-                        itemBuilder: (context, index) {
-                          final product = provider.products[index];
-                          return _buildProductCard(product);
-                        },
-                      ),
+                ),
               ),
             ],
           );
@@ -123,15 +139,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
             ).colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
             borderRadius: BorderRadius.circular(8),
           ),
-          child: product.imagePath != null && product.imagePath!.isNotEmpty
-              ? ClipRRect(
-                  borderRadius: BorderRadius.circular(8),
-                  child: Image.file(
-                    File(product.imagePath!),
-                    fit: BoxFit.cover,
-                  ),
-                )
-              : const Icon(Icons.image_not_supported, color: Colors.grey),
+          child: _buildProductImage(product.imagePath),
         ),
         title: Text(
           product.name,
@@ -192,6 +200,36 @@ class _InventoryScreenState extends State<InventoryScreen> {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildProductImage(String? imagePath) {
+    if (imagePath == null || imagePath.isEmpty) {
+      return const Icon(Icons.image_not_supported, color: Colors.grey);
+    }
+    if (imagePath.startsWith('http://') || imagePath.startsWith('https://')) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(8),
+        child: Image.network(
+          imagePath,
+          fit: BoxFit.cover,
+          errorBuilder: (_, _, _) =>
+              const Icon(Icons.image_not_supported, color: Colors.grey),
+        ),
+      );
+    }
+    final file = File(imagePath);
+    if (!file.existsSync()) {
+      return const Icon(Icons.image_not_supported, color: Colors.grey);
+    }
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(8),
+      child: Image.file(
+        file,
+        fit: BoxFit.cover,
+        errorBuilder: (_, _, _) =>
+            const Icon(Icons.image_not_supported, color: Colors.grey),
       ),
     );
   }

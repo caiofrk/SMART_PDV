@@ -28,7 +28,18 @@ class _HomeScreenState extends State<HomeScreen> {
       if (!mounted) return;
       context.read<ProductProvider>().fetchAndSetProducts();
     });
+    SyncService.instance.onDataPulled = () {
+      if (mounted) {
+        context.read<ProductProvider>().fetchAndSetProducts();
+      }
+    };
     SyncService.instance.startPeriodicSync();
+  }
+
+  @override
+  void dispose() {
+    SyncService.instance.onDataPulled = null;
+    super.dispose();
   }
 
   @override
@@ -50,50 +61,73 @@ class _HomeScreenState extends State<HomeScreen> {
               return ValueListenableBuilder<int>(
                 valueListenable: SyncService.instance.pendingCount,
                 builder: (context, pending, _) {
-                  return IconButton(
-                    icon: isSyncing
-                        ? const SizedBox(
-                            width: 20,
-                            height: 20,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : Badge(
-                            isLabelVisible: pending > 0,
-                            label: Text(pending.toString()),
-                            child: const Icon(Icons.cloud_sync_outlined),
-                          ),
-                    tooltip: isSyncing
-                        ? 'Sincronizando com nuvem...'
-                        : 'Sincronizar com nuvem ($pending pendentes)',
-                    onPressed: isSyncing
-                        ? null
-                        : () async {
-                            final messenger = ScaffoldMessenger.of(context);
-                            messenger.showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  'Iniciando sincronização com a nuvem...',
+                  return ValueListenableBuilder<String?>(
+                    valueListenable: SyncService.instance.lastError,
+                    builder: (context, lastError, _) {
+                      return IconButton(
+                        icon: isSyncing
+                            ? const SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
                                 ),
-                                duration: Duration(seconds: 1),
+                              )
+                            : Badge(
+                                isLabelVisible: pending > 0,
+                                label: Text(pending.toString()),
+                                child: Icon(
+                                  lastError != null
+                                      ? Icons.cloud_off_outlined
+                                      : Icons.cloud_sync_outlined,
+                                  color: lastError != null
+                                      ? Colors.orangeAccent
+                                      : null,
+                                ),
                               ),
-                            );
-                            final success = await SyncService.instance
-                                .syncDelta();
-                            if (context.mounted) {
-                              messenger.showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    success
-                                        ? 'Nuvem atualizada com sucesso!'
-                                        : 'Aviso: Falha ao sincronizar. Tentaremos novamente em breve.',
+                        tooltip: isSyncing
+                            ? 'Sincronizando com nuvem...'
+                            : (lastError != null
+                                  ? 'Erro de sincronização: $lastError'
+                                  : 'Sincronizar com nuvem ($pending pendentes)'),
+                        onPressed: isSyncing
+                            ? null
+                            : () async {
+                                final messenger = ScaffoldMessenger.of(context);
+                                final productProvider = context
+                                    .read<ProductProvider>();
+                                messenger.hideCurrentSnackBar();
+                                messenger.showSnackBar(
+                                  const SnackBar(
+                                    content: Text(
+                                      'Sincronizando com o Supabase...',
+                                    ),
+                                    duration: Duration(seconds: 1),
                                   ),
-                                  backgroundColor: success
-                                      ? Colors.green
-                                      : Colors.orange,
-                                ),
-                              );
-                            }
-                          },
+                                );
+                                final result = await SyncService.instance
+                                    .syncDelta();
+                                if (result.localDataChanged &&
+                                    context.mounted) {
+                                  await productProvider.fetchAndSetProducts();
+                                }
+                                if (context.mounted) {
+                                  messenger.hideCurrentSnackBar();
+                                  messenger.showSnackBar(
+                                    SnackBar(
+                                      content: Text(result.summaryMessage),
+                                      backgroundColor: result.success
+                                          ? Colors.green.shade700
+                                          : Colors.orange.shade800,
+                                      duration: Duration(
+                                        seconds: result.success ? 3 : 5,
+                                      ),
+                                    ),
+                                  );
+                                }
+                              },
+                      );
+                    },
                   );
                 },
               );

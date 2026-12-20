@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import '../models/sale.dart';
 import '../services/database_helper.dart';
@@ -22,6 +23,7 @@ class SalesProvider with ChangeNotifier {
     final id = await DatabaseHelper.instance.createSale(sale);
     await fetchSalesHistory(); // Refresh history
     SyncService.instance.updatePendingCount();
+    unawaited(SyncService.instance.syncDelta());
     return id;
   }
 }

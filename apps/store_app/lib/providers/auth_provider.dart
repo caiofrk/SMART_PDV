@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' as sb;
 import 'package:shared/shared.dart';
+import '../services/sync_service.dart';
 
 class AuthProvider with ChangeNotifier {
   final _supabase = sb.Supabase.instance.client;
@@ -64,6 +65,7 @@ class AuthProvider with ChangeNotifier {
   }
 
   Future<void> logout() async {
+    SyncService.instance.stopPeriodicSync();
     await _supabase.auth.signOut();
     _currentUser = null;
     notifyListeners();

@@ -28,7 +28,7 @@ class DatabaseHelper {
 
     return await openDatabase(
       path,
-      version: 3,
+      version: 4,
       onCreate: _createDB,
       onUpgrade: _onUpgrade,
     );
@@ -55,13 +55,48 @@ class DatabaseHelper {
         'Outros',
       ];
       for (var cat in initialCategories) {
-        await db.insert('categories', {'name': cat});
+        await db.insert(
+          'categories',
+          {'name': cat},
+          conflictAlgorithm: ConflictAlgorithm.ignore,
+        );
       }
     }
     if (oldVersion < 3) {
       await db.execute('ALTER TABLE products ADD COLUMN last_updated TEXT');
-      await db.execute('ALTER TABLE products ADD COLUMN sync_status TEXT DEFAULT "pending"');
-      await db.execute('ALTER TABLE sales ADD COLUMN sync_status TEXT DEFAULT "pending"');
+      await db.execute(
+        'ALTER TABLE products ADD COLUMN sync_status TEXT DEFAULT "pending"',
+      );
+      await db.execute(
+        'ALTER TABLE sales ADD COLUMN sync_status TEXT DEFAULT "pending"',
+      );
+    }
+    if (oldVersion < 4) {
+      await db.execute(
+        'ALTER TABLE products ADD COLUMN cost REAL NOT NULL DEFAULT 0.0',
+      );
+      await db.execute(
+        'ALTER TABLE products ADD COLUMN expenses REAL NOT NULL DEFAULT 0.0',
+      );
+      await db.execute(
+        'ALTER TABLE products ADD COLUMN taxes REAL NOT NULL DEFAULT 0.0',
+      );
+      await db.execute(
+        'ALTER TABLE products ADD COLUMN margin REAL NOT NULL DEFAULT 0.0',
+      );
+      await db.execute('ALTER TABLE products ADD COLUMN remote_id INTEGER');
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS deleted_products (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          remote_id INTEGER NOT NULL UNIQUE,
+          deleted_at TEXT NOT NULL
+        )
+      ''');
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS deleted_categories (
+          name TEXT PRIMARY KEY
+        )
+      ''');
     }
   }
 
@@ -72,11 +107,30 @@ class DatabaseHelper {
         name TEXT NOT NULL,
         barcode TEXT,
         price REAL NOT NULL,
+        cost REAL NOT NULL DEFAULT 0.0,
+        expenses REAL NOT NULL DEFAULT 0.0,
+        taxes REAL NOT NULL DEFAULT 0.0,
+        margin REAL NOT NULL DEFAULT 0.0,
         stockQuantity INTEGER NOT NULL,
         imagePath TEXT,
         category TEXT,
         last_updated TEXT,
-        sync_status TEXT DEFAULT 'pending'
+        sync_status TEXT DEFAULT 'pending',
+        remote_id INTEGER
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE deleted_products (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        remote_id INTEGER NOT NULL UNIQUE,
+        deleted_at TEXT NOT NULL
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE deleted_categories (
+        name TEXT PRIMARY KEY
       )
     ''');
 
@@ -148,7 +202,7 @@ class DatabaseHelper {
   Future<int> insertProduct(Product product) async {
     final db = await instance.database;
     final map = product.toMap();
-    map['last_updated'] = DateTime.now().toIso8601String();
+    map['last_updated'] = DateTime.now().toUtc().toIso8601String();
     map['sync_status'] = 'pending';
     return await db.insert('products', map);
   }
@@ -177,7 +231,7 @@ class DatabaseHelper {
   Future<int> updateProduct(Product product) async {
     final db = await instance.database;
     final map = product.toMap();
-    map['last_updated'] = DateTime.now().toIso8601String();
+    map['last_updated'] = DateTime.now().toUtc().toIso8601String();
     map['sync_status'] = 'pending';
     return await db.update(
       'products',
@@ -189,7 +243,25 @@ class DatabaseHelper {
 
   Future<int> deleteProduct(int id) async {
     final db = await instance.database;
-    return await db.delete('products', where: 'id = ?', whereArgs: [id]);
+    return await db.transaction((txn) async {
+      final rows = await txn.query(
+        'products',
+        columns: ['remote_id'],
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      if (rows.isNotEmpty && rows.first['remote_id'] != null) {
+        await txn.insert(
+          'deleted_products',
+          {
+            'remote_id': rows.first['remote_id'],
+            'deleted_at': DateTime.now().toUtc().toIso8601String(),
+          },
+          conflictAlgorithm: ConflictAlgorithm.ignore,
+        );
+      }
+      return await txn.delete('products', where: 'id = ?', whereArgs: [id]);
+    });
   }
 
   // Sales methods
@@ -208,7 +280,7 @@ class DatabaseHelper {
         // Update product stock and mark as pending sync for cloud reflection
         await txn.execute(
           'UPDATE products SET stockQuantity = stockQuantity - ?, last_updated = ?, sync_status = "pending" WHERE id = ?',
-          [item.quantity, DateTime.now().toIso8601String(), item.productId],
+          [item.quantity, DateTime.now().toUtc().toIso8601String(), item.productId],
         );
       }
       return saleId;
@@ -225,6 +297,16 @@ class DatabaseHelper {
     );
   }
 
+  Future<void> markProductSynced(int localId, int remoteId) async {
+    final db = await instance.database;
+    await db.update(
+      'products',
+      {'sync_status': 'synced', 'remote_id': remoteId},
+      where: 'id = ?',
+      whereArgs: [localId],
+    );
+  }
+
   Future<void> markProductsSynced(List<int> ids) async {
     if (ids.isEmpty) return;
     final db = await instance.database;
@@ -233,6 +315,160 @@ class DatabaseHelper {
       'UPDATE products SET sync_status = "synced" WHERE id IN ($placeholders)',
       ids,
     );
+  }
+
+  Future<List<int>> getPendingProductDeletes() async {
+    final db = await instance.database;
+    final rows = await db.query('deleted_products', columns: ['remote_id']);
+    return rows.map((r) => (r['remote_id'] as num).toInt()).toList();
+  }
+
+  Future<void> clearPendingProductDeletes(List<int> remoteIds) async {
+    if (remoteIds.isEmpty) return;
+    final db = await instance.database;
+    final placeholders = List.filled(remoteIds.length, '?').join(',');
+    await db.execute(
+      'DELETE FROM deleted_products WHERE remote_id IN ($placeholders)',
+      remoteIds,
+    );
+  }
+
+  Future<List<String>> getPendingCategoryDeletes() async {
+    final db = await instance.database;
+    final rows = await db.query('deleted_categories', columns: ['name']);
+    return rows.map((r) => r['name'].toString()).toList();
+  }
+
+  Future<void> clearPendingCategoryDeletes(List<String> names) async {
+    if (names.isEmpty) return;
+    final db = await instance.database;
+    final placeholders = List.filled(names.length, '?').join(',');
+    await db.execute(
+      'DELETE FROM deleted_categories WHERE name IN ($placeholders)',
+      names,
+    );
+  }
+
+  Future<bool> upsertRemoteCategory(String name) async {
+    final db = await instance.database;
+    final deleted = await db.query(
+      'deleted_categories',
+      where: 'name = ?',
+      whereArgs: [name],
+    );
+    if (deleted.isNotEmpty) return false;
+    final inserted = await db.insert(
+      'categories',
+      {'name': name},
+      conflictAlgorithm: ConflictAlgorithm.ignore,
+    );
+    return inserted > 0;
+  }
+
+  Future<bool> upsertRemoteProduct(Map<String, dynamic> remote) async {
+    final db = await instance.database;
+    final remoteId = (remote['id'] as num?)?.toInt();
+    if (remoteId == null) return false;
+
+    // Do not re-insert a product that is queued for local deletion
+    final pendingDelete = await db.query(
+      'deleted_products',
+      where: 'remote_id = ?',
+      whereArgs: [remoteId],
+    );
+    if (pendingDelete.isNotEmpty) return false;
+
+    double toDouble(dynamic v) {
+      if (v == null) return 0.0;
+      if (v is num) return v.toDouble();
+      return double.tryParse(v.toString()) ?? 0.0;
+    }
+
+    final barcode = remote['barcode']?.toString();
+    final remoteLastUpdated =
+        remote['last_updated']?.toString() ?? DateTime.now().toUtc().toIso8601String();
+
+    final localValues = <String, dynamic>{
+      'name': remote['name']?.toString() ?? '',
+      'barcode': (barcode != null && barcode.isNotEmpty) ? barcode : null,
+      'price': toDouble(remote['price']),
+      'cost': toDouble(remote['cost']),
+      'expenses': toDouble(remote['expenses']),
+      'taxes': toDouble(remote['taxes']),
+      'margin': toDouble(remote['margin']),
+      'stockQuantity': (remote['stock_quantity'] as num?)?.toInt() ?? 0,
+      'imagePath': remote['image_path']?.toString(),
+      'category': remote['category']?.toString(),
+      'last_updated': remoteLastUpdated,
+      'sync_status': 'synced',
+      'remote_id': remoteId,
+    };
+
+    // Find existing local product by remote_id first, then by barcode
+    List<Map<String, dynamic>> existing = await db.query(
+      'products',
+      where: 'remote_id = ?',
+      whereArgs: [remoteId],
+      limit: 1,
+    );
+
+    if (existing.isEmpty && barcode != null && barcode.isNotEmpty) {
+      existing = await db.query(
+        'products',
+        where: 'barcode = ?',
+        whereArgs: [barcode],
+        limit: 1,
+      );
+    }
+
+    if (existing.isEmpty) {
+      await db.insert('products', localValues);
+      return true;
+    }
+
+    final localRow = existing.first;
+    final localId = localRow['id'] as int;
+    if (localRow['sync_status'] == 'pending') {
+      // Preserve unsynced local edits, just link remote_id if missing
+      if (localRow['remote_id'] == null) {
+        await db.update(
+          'products',
+          {'remote_id': remoteId},
+          where: 'id = ?',
+          whereArgs: [localId],
+        );
+      }
+      return false;
+    }
+
+    // Preserve local image path if remote has no image path
+    if ((localValues['imagePath'] == null ||
+            localValues['imagePath'].toString().isEmpty) &&
+        localRow['imagePath'] != null) {
+      localValues['imagePath'] = localRow['imagePath'];
+    }
+
+    final localUpdated = DateTime.tryParse(localRow['last_updated']?.toString() ?? '');
+    final remoteUpdated = DateTime.tryParse(remoteLastUpdated);
+    final isNewerOrMissing = localUpdated == null ||
+        remoteUpdated == null ||
+        remoteUpdated.isAfter(localUpdated) ||
+        localRow['remote_id'] == null ||
+        localRow['stockQuantity'] != localValues['stockQuantity'] ||
+        localRow['price'] != localValues['price'] ||
+        localRow['name'] != localValues['name'] ||
+        localRow['category'] != localValues['category'];
+
+    if (isNewerOrMissing) {
+      await db.update(
+        'products',
+        localValues,
+        where: 'id = ?',
+        whereArgs: [localId],
+      );
+      return true;
+    }
+    return false;
   }
 
   Future<List<Map<String, dynamic>>> getPendingSales() async {
@@ -246,10 +482,14 @@ class DatabaseHelper {
     List<Map<String, dynamic>> fullSales = [];
     for (var sale in salesResult) {
       final saleId = sale['id'] as int;
-      final items = await db.query(
-        'sale_items',
-        where: 'saleId = ?',
-        whereArgs: [saleId],
+      final items = await db.rawQuery(
+        '''
+        SELECT si.*, p.name AS productName, p.remote_id AS remoteProductId
+        FROM sale_items si
+        LEFT JOIN products p ON si.productId = p.id
+        WHERE si.saleId = ?
+      ''',
+        [saleId],
       );
       fullSales.add({
         'sale': sale,
@@ -272,12 +512,19 @@ class DatabaseHelper {
   Future<int> getPendingSyncCount() async {
     final db = await instance.database;
     final pendingProducts = Sqflite.firstIntValue(
-      await db.rawQuery('SELECT COUNT(*) FROM products WHERE sync_status = "pending"'),
+      await db.rawQuery(
+        'SELECT COUNT(*) FROM products WHERE sync_status = "pending"',
+      ),
     ) ?? 0;
     final pendingSales = Sqflite.firstIntValue(
-      await db.rawQuery('SELECT COUNT(*) FROM sales WHERE sync_status = "pending"'),
+      await db.rawQuery(
+        'SELECT COUNT(*) FROM sales WHERE sync_status = "pending"',
+      ),
     ) ?? 0;
-    return pendingProducts + pendingSales;
+    final pendingDeletes = Sqflite.firstIntValue(
+      await db.rawQuery('SELECT COUNT(*) FROM deleted_products'),
+    ) ?? 0;
+    return pendingProducts + pendingSales + pendingDeletes;
   }
 
   Future<List<Sale>> getSalesHistory() async {
@@ -364,24 +611,37 @@ class DatabaseHelper {
 
   Future<int> insertCategory(String name) async {
     final db = await instance.database;
+    await db.delete(
+      'deleted_categories',
+      where: 'name = ?',
+      whereArgs: [name],
+    );
     return await db.insert('categories', {'name': name});
   }
 
   Future<int> deleteCategory(String name) async {
     final db = await instance.database;
-    // 1. Move products in this category to 'Outros'
+    final now = DateTime.now().toUtc().toIso8601String();
+    // 1. Move products in this category to 'Outros' and mark pending sync
     await db.update(
       'products',
-      {'category': 'Outros'},
+      {'category': 'Outros', 'last_updated': now, 'sync_status': 'pending'},
       where: 'category = ?',
       whereArgs: [name],
     );
-    // 2. Delete the category
+    // 2. Queue remote category deletion
+    await db.insert(
+      'deleted_categories',
+      {'name': name},
+      conflictAlgorithm: ConflictAlgorithm.ignore,
+    );
+    // 3. Delete the category locally
     return await db.delete('categories', where: 'name = ?', whereArgs: [name]);
   }
 
   Future<void> updateCategory(String oldName, String newName) async {
     final db = await instance.database;
+    final now = DateTime.now().toUtc().toIso8601String();
     await db.transaction((txn) async {
       // 1. Update categories table
       await txn.update(
@@ -390,10 +650,20 @@ class DatabaseHelper {
         where: 'name = ?',
         whereArgs: [oldName],
       );
-      // 2. Update products table
+      await txn.delete(
+        'deleted_categories',
+        where: 'name = ?',
+        whereArgs: [newName],
+      );
+      await txn.insert(
+        'deleted_categories',
+        {'name': oldName},
+        conflictAlgorithm: ConflictAlgorithm.ignore,
+      );
+      // 2. Update products table and mark pending sync
       await txn.update(
         'products',
-        {'category': newName},
+        {'category': newName, 'last_updated': now, 'sync_status': 'pending'},
         where: 'category = ?',
         whereArgs: [oldName],
       );
