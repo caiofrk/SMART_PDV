@@ -66,6 +66,7 @@ class ProductProvider with ChangeNotifier {
     if (_selectedCategory == name) {
       _selectedCategory = 'Todos';
     }
+    _products = await DatabaseHelper.instance.getAllProducts();
     notifyListeners();
     SyncService.instance.updatePendingCount();
     unawaited(SyncService.instance.syncDelta());
@@ -93,8 +94,11 @@ class ProductProvider with ChangeNotifier {
   }
 
   Future<void> addProduct(Product product) async {
-    final id = await DatabaseHelper.instance.insertProduct(product);
-    final newProduct = product.copyWith(id: id);
+    final normalized = product.copyWith(
+      barcode: DatabaseHelper.normalizeBarcode(product.barcode),
+    );
+    final id = await DatabaseHelper.instance.insertProduct(normalized);
+    final newProduct = normalized.copyWith(id: id);
     _products.add(newProduct);
     notifyListeners();
     SyncService.instance.updatePendingCount();
@@ -102,14 +106,19 @@ class ProductProvider with ChangeNotifier {
   }
 
   Future<void> updateProduct(Product product) async {
-    await DatabaseHelper.instance.updateProduct(product);
-    final index = _products.indexWhere((p) => p.id == product.id);
+    final normalized = product.copyWith(
+      barcode: DatabaseHelper.normalizeBarcode(product.barcode),
+    );
+    await DatabaseHelper.instance.updateProduct(normalized);
+    final index = _products.indexWhere((p) => p.id == normalized.id);
     if (index != -1) {
-      _products[index] = product;
-      notifyListeners();
-      SyncService.instance.updatePendingCount();
-      unawaited(SyncService.instance.syncDelta());
+      _products[index] = normalized;
+    } else {
+      _products.add(normalized);
     }
+    notifyListeners();
+    SyncService.instance.updatePendingCount();
+    unawaited(SyncService.instance.syncDelta());
   }
 
   Future<void> deleteProduct(int id) async {
@@ -120,13 +129,36 @@ class ProductProvider with ChangeNotifier {
     unawaited(SyncService.instance.syncDelta());
   }
 
-  Future<Product?> findByBarcode(String barcode) async {
-    // First check local list for speed
-    try {
-      return _products.firstWhere((p) => p.barcode == barcode);
-    } catch (e) {
-      // If not in list, check database
-      return await DatabaseHelper.instance.getProductByBarcode(barcode);
+  Future<Product?> findByBarcode(
+    String barcode, {
+    bool checkRemote = false,
+  }) async {
+    final normalized = DatabaseHelper.normalizeBarcode(barcode);
+    if (normalized == null) return null;
+
+    // 1. Check local in-memory list for speed
+    for (final p in _products) {
+      if (DatabaseHelper.normalizeBarcode(p.barcode) == normalized) {
+        return p;
+      }
     }
+
+    // 2. Check local SQLite database
+    final local = await DatabaseHelper.instance.getProductByBarcode(normalized);
+    if (local != null) return local;
+
+    // 3. Optionally check Supabase directly to catch items created on another device
+    if (checkRemote) {
+      final remote = await SyncService.instance.findRemoteProductByBarcode(
+        normalized,
+      );
+      if (remote != null) {
+        _products = await DatabaseHelper.instance.getAllProducts();
+        notifyListeners();
+        return remote;
+      }
+    }
+
+    return null;
   }
 }

@@ -8,6 +8,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:provider/provider.dart';
 import 'package:shared/shared.dart';
 import '../providers/product_provider.dart';
+import '../services/database_helper.dart';
 import '../services/ocr_service.dart';
 import 'live_ocr_scanner_screen.dart';
 
@@ -26,7 +27,9 @@ class _AddProductScreenState extends State<AddProductScreen>
   final _priceController = TextEditingController();
   final _stockController = TextEditingController();
   String? _selectedCategory;
-  int? _existingProductId;
+  Product? _existingProduct;
+  bool _isSaving = false;
+  Timer? _barcodeLookupTimer;
 
   File? _image;
   final _picker = ImagePicker();
@@ -53,6 +56,7 @@ class _AddProductScreenState extends State<AddProductScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _scanFeedbackTimer?.cancel();
+    _barcodeLookupTimer?.cancel();
     _scannerController.dispose();
     _nameController.dispose();
     _barcodeController.dispose();
@@ -128,54 +132,113 @@ class _AddProductScreenState extends State<AddProductScreen>
     });
   }
 
-  void _handleDetectedBarcode(String barcode, {bool vibrate = true}) async {
-    if (barcode == _barcodeController.text) return; // Ignore if same
+  Future<void> _lookupBarcode(
+    String rawBarcode, {
+    required bool showSnackBar,
+  }) async {
+    final normalized = DatabaseHelper.normalizeBarcode(rawBarcode);
+    if (normalized == null) {
+      if (_existingProduct != null && mounted) {
+        setState(() => _existingProduct = null);
+      }
+      return;
+    }
 
-    _triggerScanFeedback(vibrate: vibrate);
-    setState(() {
-      _barcodeController.text = barcode;
-    });
-
-    // Local lookup - checking if we already know this "sibling"
     final existingProduct = await context.read<ProductProvider>().findByBarcode(
-      barcode,
+      normalized,
+      checkRemote: true,
     );
 
     if (!mounted) return;
+    // Ignore stale response if the barcode field changed while awaiting lookup
+    if (DatabaseHelper.normalizeBarcode(_barcodeController.text) !=
+        normalized) {
+      return;
+    }
 
     if (existingProduct != null) {
       setState(() {
-        _existingProductId = existingProduct.id;
-        if (_nameController.text.isEmpty) {
+        _existingProduct = existingProduct;
+        if (_nameController.text.trim().isEmpty) {
           _nameController.text = existingProduct.name;
         }
-        _selectedCategory = existingProduct.category;
-        if (existingProduct.price > 0) {
+        if (existingProduct.category != null &&
+            existingProduct.category!.isNotEmpty) {
+          _selectedCategory = existingProduct.category;
+        }
+        if (_priceController.text.trim().isEmpty && existingProduct.price > 0) {
           _priceController.text = NumberFormat.simpleCurrency(
             locale: "pt_BR",
           ).format(existingProduct.price);
         }
+        if (_stockController.text.trim().isEmpty) {
+          _stockController.text = existingProduct.stockQuantity.toString();
+        }
       });
 
-      ScaffoldMessenger.of(context).hideCurrentSnackBar();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Produto "${existingProduct.name}" reconhecido. Altere os dados e salve para atualizar.',
+      if (showSnackBar) {
+        ScaffoldMessenger.of(context).hideCurrentSnackBar();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Código já cadastrado: "${existingProduct.name}" (Estoque: ${existingProduct.stockQuantity}).',
+            ),
+            backgroundColor: Colors.amber.shade800,
+            duration: const Duration(seconds: 3),
           ),
-          backgroundColor: Colors.indigo,
-          duration: const Duration(seconds: 3),
-        ),
-      );
+        );
+      }
     } else {
-      ScaffoldMessenger.of(context).hideCurrentSnackBar();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Código de barras $barcode capturado!'),
-          backgroundColor: Colors.green.shade700,
-          duration: const Duration(seconds: 2),
-        ),
-      );
+      if (_existingProduct != null) {
+        setState(() => _existingProduct = null);
+      }
+      if (showSnackBar) {
+        ScaffoldMessenger.of(context).hideCurrentSnackBar();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Código de barras $normalized capturado!'),
+            backgroundColor: Colors.green.shade700,
+            duration: const Duration(seconds: 2),
+          ),
+        );
+      }
+    }
+  }
+
+  void _handleDetectedBarcode(String barcode, {bool vibrate = true}) async {
+    final normalized = DatabaseHelper.normalizeBarcode(barcode);
+    if (normalized == null) return;
+    if (normalized == DatabaseHelper.normalizeBarcode(_barcodeController.text)) {
+      return; // Ignore if same
+    }
+
+    _barcodeLookupTimer?.cancel();
+    _triggerScanFeedback(vibrate: vibrate);
+    setState(() {
+      _existingProduct = null;
+      _barcodeController.text = normalized;
+    });
+
+    await _lookupBarcode(normalized, showSnackBar: true);
+  }
+
+  void _onBarcodeTextChanged(String val) {
+    final normalized = DatabaseHelper.normalizeBarcode(val);
+    if (_existingProduct != null &&
+        DatabaseHelper.normalizeBarcode(_existingProduct!.barcode) !=
+            normalized) {
+      setState(() => _existingProduct = null);
+    } else {
+      setState(() {});
+    }
+
+    _barcodeLookupTimer?.cancel();
+    if (normalized != null) {
+      _barcodeLookupTimer = Timer(const Duration(milliseconds: 400), () {
+        if (mounted) {
+          _lookupBarcode(normalized, showSnackBar: false);
+        }
+      });
     }
   }
 
@@ -208,56 +271,117 @@ class _AddProductScreenState extends State<AddProductScreen>
   }
 
   void _saveProduct() async {
-    if (_formKey.currentState!.validate()) {
-      final barcode = _barcodeController.text.trim().isEmpty
-          ? null
-          : _barcodeController.text.trim();
+    if (_isSaving) return;
+    if (!_formKey.currentState!.validate()) return;
+
+    setState(() => _isSaving = true);
+    try {
+      final barcode = DatabaseHelper.normalizeBarcode(_barcodeController.text);
       final parsedPrice = _parsePrice(_priceController.text);
       final stock = int.tryParse(_stockController.text.trim()) ?? 0;
       final provider = context.read<ProductProvider>();
 
-      // Check if product already exists by tracked ID or by barcode
-      int? targetId = _existingProductId;
-      if (targetId == null && barcode != null) {
-        final existingByBarcode = await provider.findByBarcode(barcode);
-        if (existingByBarcode != null) {
-          targetId = existingByBarcode.id;
-        }
+      // Authoritative duplicate check by barcode (local SQLite + Supabase)
+      Product? existing;
+      if (barcode != null) {
+        existing = await provider.findByBarcode(barcode, checkRemote: true);
       }
 
-      if (targetId != null) {
-        final updatedProduct = Product(
-          id: targetId,
+      if (!mounted) return;
+
+      if (existing != null) {
+        setState(() => _existingProduct = existing);
+        final action = await showDialog<String>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: const Row(
+              children: [
+                Icon(Icons.warning_amber_rounded, color: Colors.amber),
+                SizedBox(width: 8),
+                Expanded(child: Text('Produto já cadastrado')),
+              ],
+            ),
+            content: Text(
+              'Já existe um produto com o código de barras "$barcode":\n\n'
+              '• Nome: ${existing!.name}\n'
+              '• Preço atual: R\$ ${existing.price.toStringAsFixed(2)}\n'
+              '• Estoque atual: ${existing.stockQuantity}\n\n'
+              'Para evitar duplicidade, escolha como deseja prosseguir:',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, 'cancel'),
+                child: const Text('CANCELAR'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, 'add_stock'),
+                child: Text('SOMAR ESTOQUE (+$stock)'),
+              ),
+              ElevatedButton(
+                onPressed: () => Navigator.pop(dialogContext, 'replace'),
+                child: const Text('ATUALIZAR'),
+              ),
+            ],
+          ),
+        );
+
+        if (!mounted || action == null || action == 'cancel') return;
+
+        final newStock = action == 'add_stock'
+            ? existing.stockQuantity + stock
+            : stock;
+        final updatedProduct = existing.copyWith(
           name: _nameController.text.trim(),
           barcode: barcode,
           price: parsedPrice,
-          stockQuantity: stock,
-          imagePath: _image?.path,
-          category: _selectedCategory,
+          stockQuantity: newStock,
+          imagePath: _image?.path ?? existing.imagePath,
+          category: _selectedCategory ?? existing.category,
         );
         await provider.updateProduct(updatedProduct);
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Produto atualizado com sucesso!')),
+            SnackBar(
+              content: Text(
+                action == 'add_stock'
+                    ? 'Estoque atualizado para $newStock unidades!'
+                    : 'Produto atualizado com sucesso!',
+              ),
+            ),
           );
           Navigator.pop(context);
         }
-      } else {
-        final product = Product(
-          name: _nameController.text.trim(),
-          barcode: barcode,
-          price: parsedPrice,
-          stockQuantity: stock,
-          imagePath: _image?.path,
-          category: _selectedCategory,
+        return;
+      }
+
+      final product = Product(
+        name: _nameController.text.trim(),
+        barcode: barcode,
+        price: parsedPrice,
+        stockQuantity: stock,
+        imagePath: _image?.path,
+        category: _selectedCategory,
+      );
+      await provider.addProduct(product);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Produto adicionado com sucesso!')),
         );
-        await provider.addProduct(product);
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Produto adicionado com sucesso!')),
-          );
-          Navigator.pop(context);
-        }
+        Navigator.pop(context);
+      }
+    } on DuplicateBarcodeException catch (e) {
+      if (mounted) {
+        setState(() => _existingProduct = e.existingProduct);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(e.toString()),
+            backgroundColor: Colors.orange.shade800,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isSaving = false);
       }
     }
   }
@@ -461,23 +585,38 @@ class _AddProductScreenState extends State<AddProductScreen>
               const SizedBox(height: 16),
               Consumer<ProductProvider>(
                 builder: (context, provider, _) {
+                  final availableCategories = provider.categories
+                      .where((cat) => cat != 'Todos')
+                      .toList();
+                  final safeValue =
+                      availableCategories.contains(_selectedCategory)
+                      ? _selectedCategory
+                      : null;
                   return DropdownButtonFormField<String>(
-                    initialValue: _selectedCategory,
-                    decoration: const InputDecoration(
-                      labelText: 'Categoria',
-                      prefixIcon: Icon(Icons.category_outlined),
-                      border: OutlineInputBorder(),
+                    initialValue: safeValue,
+                    decoration: InputDecoration(
+                      labelText: availableCategories.isEmpty
+                          ? 'Categoria (opcional)'
+                          : 'Categoria',
+                      hintText: availableCategories.isEmpty
+                          ? 'Nenhuma categoria cadastrada'
+                          : null,
+                      prefixIcon: const Icon(Icons.category_outlined),
+                      border: const OutlineInputBorder(),
                     ),
-                    items: provider.categories
-                        .where((cat) => cat != 'Todos')
+                    items: availableCategories
                         .map(
                           (cat) =>
                               DropdownMenuItem(value: cat, child: Text(cat)),
                         )
                         .toList(),
-                    onChanged: (val) => setState(() => _selectedCategory = val),
-                    validator: (value) =>
-                        value == null ? 'Selecione uma categoria' : null,
+                    onChanged: availableCategories.isEmpty
+                        ? null
+                        : (val) => setState(() => _selectedCategory = val),
+                    validator: (value) {
+                      if (availableCategories.isEmpty) return null;
+                      return value == null ? 'Selecione uma categoria' : null;
+                    },
                   );
                 },
               ),
@@ -498,7 +637,7 @@ class _AddProductScreenState extends State<AddProductScreen>
                             : null,
                         border: const OutlineInputBorder(),
                       ),
-                      onChanged: (val) => setState(() {}),
+                      onChanged: _onBarcodeTextChanged,
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -509,6 +648,38 @@ class _AddProductScreenState extends State<AddProductScreen>
                   ),
                 ],
               ),
+              if (_existingProduct != null) ...[
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.amber.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: Colors.amber.withValues(alpha: 0.6),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.warning_amber_rounded,
+                        color: Colors.amber,
+                        size: 20,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          'Código já cadastrado: ${_existingProduct!.name} (Estoque atual: ${_existingProduct!.stockQuantity}). Salvar irá atualizar este produto sem duplicar.',
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               const SizedBox(height: 16),
               Row(
                 children: [
@@ -561,12 +732,20 @@ class _AddProductScreenState extends State<AddProductScreen>
               _buildImageSelector(),
               const SizedBox(height: 32),
               ElevatedButton.icon(
-                onPressed: _saveProduct,
-                icon: const Icon(Icons.save),
+                onPressed: _isSaving ? null : _saveProduct,
+                icon: _isSaving
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.save),
                 label: Text(
-                  _existingProductId != null
-                      ? 'ATUALIZAR PRODUTO'
-                      : 'SALVAR PRODUTO',
+                  _isSaving
+                      ? 'SALVANDO...'
+                      : (_existingProduct != null
+                            ? 'ATUALIZAR PRODUTO'
+                            : 'SALVAR PRODUTO'),
                 ),
                 style: ElevatedButton.styleFrom(
                   minimumSize: const Size.fromHeight(56),

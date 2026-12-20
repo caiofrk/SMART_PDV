@@ -14,6 +14,12 @@ class CategoryManagementScreen extends StatefulWidget {
 class _CategoryManagementScreenState extends State<CategoryManagementScreen> {
   final _categoryController = TextEditingController();
 
+  @override
+  void dispose() {
+    _categoryController.dispose();
+    super.dispose();
+  }
+
   void _addCategory() async {
     final name = _categoryController.text.trim();
     if (name.isEmpty) return;
@@ -40,8 +46,7 @@ class _CategoryManagementScreenState extends State<CategoryManagementScreen> {
   }
 
   void _deleteCategory(String name) async {
-    // Prevent deleting 'Outros' or mandatory ones if desired, though here we allow most
-    if (name == 'Outros' || name == 'Todos') {
+    if (name == 'Todos') {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Esta categoria não pode ser removida.')),
       );
@@ -170,6 +175,36 @@ class _CategoryManagementScreenState extends State<CategoryManagementScreen> {
                 final cats = provider.categories
                     .where((c) => c != 'Todos')
                     .toList();
+                if (cats.isEmpty) {
+                  return Center(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          Icons.category_outlined,
+                          size: 64,
+                          color: Colors.grey.shade500,
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          'Nenhuma categoria cadastrada',
+                          style: GoogleFonts.outfit(
+                            fontSize: 16,
+                            color: Colors.grey.shade400,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Adicione uma nova categoria acima',
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: Colors.grey.shade600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                }
                 return ListView.builder(
                   itemCount: cats.length,
                   itemBuilder: (context, index) {

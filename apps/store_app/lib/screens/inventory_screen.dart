@@ -340,10 +340,15 @@ class _InventoryScreenState extends State<InventoryScreen> {
                     ),
                     const SizedBox(height: 16),
                     DropdownButtonFormField<String>(
-                      initialValue: selectedCategory,
-                      decoration: const InputDecoration(
+                      initialValue: categories.contains(selectedCategory)
+                          ? selectedCategory
+                          : null,
+                      decoration: InputDecoration(
                         labelText: 'Categoria',
-                        border: OutlineInputBorder(),
+                        hintText: categories.isEmpty
+                            ? 'Nenhuma categoria cadastrada'
+                            : null,
+                        border: const OutlineInputBorder(),
                       ),
                       items: categories
                           .map(
@@ -351,8 +356,10 @@ class _InventoryScreenState extends State<InventoryScreen> {
                                 DropdownMenuItem(value: cat, child: Text(cat)),
                           )
                           .toList(),
-                      onChanged: (val) =>
-                          setDialogState(() => selectedCategory = val),
+                      onChanged: categories.isEmpty
+                          ? null
+                          : (val) =>
+                                setDialogState(() => selectedCategory = val),
                     ),
                   ],
                 ),

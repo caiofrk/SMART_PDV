@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
+import 'package:shared/shared.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'database_helper.dart';
 
@@ -100,6 +101,29 @@ class SyncService {
     }
     // Local file paths are device-specific and cannot be loaded by other apps/devices
     return null;
+  }
+
+  Future<Product?> findRemoteProductByBarcode(String barcode) async {
+    final normalized = DatabaseHelper.normalizeBarcode(barcode);
+    if (normalized == null) return null;
+
+    try {
+      final client = Supabase.instance.client;
+      if (client.auth.currentSession == null) return null;
+
+      final remote = await client
+          .from('products')
+          .select()
+          .eq('barcode', normalized)
+          .maybeSingle();
+      if (remote == null) return null;
+
+      await DatabaseHelper.instance.upsertRemoteProduct(remote);
+      return await DatabaseHelper.instance.getProductByBarcode(normalized);
+    } catch (e) {
+      debugPrint('Remote barcode lookup failed (offline or error): $e');
+      return null;
+    }
   }
 
   Future<SyncResult> syncDelta() async {
@@ -210,10 +234,9 @@ class SyncService {
         try {
           final localId = (row['id'] as num).toInt();
           final existingRemoteId = (row['remote_id'] as num?)?.toInt();
-          final rawBarcode = row['barcode']?.toString().trim();
-          final barcode = (rawBarcode != null && rawBarcode.isNotEmpty)
-              ? rawBarcode
-              : null;
+          final barcode = DatabaseHelper.normalizeBarcode(
+            row['barcode']?.toString(),
+          );
 
           final Map<String, dynamic> supabaseData = {
             'name': row['name'],
@@ -236,41 +259,63 @@ class SyncService {
 
           int? resolvedRemoteId;
 
-          if (existingRemoteId != null) {
-            final updated = await client
-                .from('products')
-                .update(supabaseData)
-                .eq('id', existingRemoteId)
-                .select('id')
-                .maybeSingle();
-            if (updated != null) {
-              resolvedRemoteId = (updated['id'] as num).toInt();
-            }
-          }
-
-          if (resolvedRemoteId == null && barcode != null) {
+          Future<int?> upsertByBarcode() async {
+            if (barcode == null) return null;
             final existing = await client
                 .from('products')
                 .select('id')
                 .eq('barcode', barcode)
                 .maybeSingle();
-            if (existing != null) {
-              final existingId = (existing['id'] as num).toInt();
-              await client
+            if (existing == null) return null;
+            final existingId = (existing['id'] as num).toInt();
+            await client
+                .from('products')
+                .update(supabaseData)
+                .eq('id', existingId);
+            return existingId;
+          }
+
+          if (existingRemoteId != null) {
+            try {
+              final updated = await client
                   .from('products')
                   .update(supabaseData)
-                  .eq('id', existingId);
-              resolvedRemoteId = existingId;
+                  .eq('id', existingRemoteId)
+                  .select('id')
+                  .maybeSingle();
+              if (updated != null) {
+                resolvedRemoteId = (updated['id'] as num).toInt();
+              }
+            } on PostgrestException catch (pgErr) {
+              if (pgErr.code == '23505' && barcode != null) {
+                resolvedRemoteId = await upsertByBarcode();
+              } else {
+                rethrow;
+              }
             }
           }
 
+          if (resolvedRemoteId == null && barcode != null) {
+            resolvedRemoteId = await upsertByBarcode();
+          }
+
           if (resolvedRemoteId == null) {
-            final inserted = await client
-                .from('products')
-                .insert(supabaseData)
-                .select('id')
-                .single();
-            resolvedRemoteId = (inserted['id'] as num).toInt();
+            try {
+              final inserted = await client
+                  .from('products')
+                  .insert(supabaseData)
+                  .select('id')
+                  .single();
+              resolvedRemoteId = (inserted['id'] as num).toInt();
+            } on PostgrestException catch (pgErr) {
+              // Recover cleanly if another device inserted the same barcode concurrently
+              if (pgErr.code == '23505' && barcode != null) {
+                resolvedRemoteId = await upsertByBarcode();
+              }
+              if (resolvedRemoteId == null) {
+                rethrow;
+              }
+            }
           }
 
           await DatabaseHelper.instance.markProductSynced(

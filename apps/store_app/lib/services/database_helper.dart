@@ -5,6 +5,15 @@ import 'package:path/path.dart';
 import 'package:shared/shared.dart';
 import '../models/sale.dart';
 
+class DuplicateBarcodeException implements Exception {
+  final Product existingProduct;
+  const DuplicateBarcodeException(this.existingProduct);
+
+  @override
+  String toString() =>
+      'Já existe um produto cadastrado com o código de barras "${existingProduct.barcode}": ${existingProduct.name}.';
+}
+
 class DatabaseHelper {
   static final DatabaseHelper instance = DatabaseHelper._init();
   static Database? _database;
@@ -28,10 +37,16 @@ class DatabaseHelper {
 
     return await openDatabase(
       path,
-      version: 4,
+      version: 5,
       onCreate: _createDB,
       onUpgrade: _onUpgrade,
     );
+  }
+
+  static String? normalizeBarcode(String? raw) {
+    final trimmed = raw?.trim();
+    if (trimmed == null || trimmed.isEmpty) return null;
+    return trimmed;
   }
 
   Future _onUpgrade(Database db, int oldVersion, int newVersion) async {
@@ -42,25 +57,6 @@ class DatabaseHelper {
           name TEXT NOT NULL UNIQUE
         )
       ''');
-      // Migrating current categories if any or just adding defaults
-      final initialCategories = [
-        'Narguile',
-        'Essências',
-        'Carvão',
-        'Isqueiros',
-        'Charutos',
-        'Juices',
-        'Vapes',
-        'Acessórios',
-        'Outros',
-      ];
-      for (var cat in initialCategories) {
-        await db.insert(
-          'categories',
-          {'name': cat},
-          conflictAlgorithm: ConflictAlgorithm.ignore,
-        );
-      }
     }
     if (oldVersion < 3) {
       await db.execute('ALTER TABLE products ADD COLUMN last_updated TEXT');
@@ -98,6 +94,53 @@ class DatabaseHelper {
         )
       ''');
     }
+    if (oldVersion < 5) {
+      // Normalize existing barcodes (trim whitespace, turn empty strings into NULL)
+      await db.execute('''
+        UPDATE products
+        SET barcode = NULLIF(TRIM(barcode), '')
+        WHERE barcode IS NOT NULL
+      ''');
+
+      // Deduplicate any existing duplicate barcodes before adding the unique index,
+      // keeping the row with remote_id (or highest id) and repointing sale_items.
+      final dupBarcodes = await db.rawQuery('''
+        SELECT barcode
+        FROM products
+        WHERE barcode IS NOT NULL AND TRIM(barcode) <> ''
+        GROUP BY barcode
+        HAVING COUNT(*) > 1
+      ''');
+      for (final dup in dupBarcodes) {
+        final code = dup['barcode'] as String;
+        final rows = await db.query(
+          'products',
+          where: 'barcode = ?',
+          whereArgs: [code],
+          orderBy:
+              'CASE WHEN remote_id IS NOT NULL THEN 0 ELSE 1 END ASC, last_updated DESC, id DESC',
+        );
+        if (rows.length > 1) {
+          final keepId = (rows.first['id'] as num).toInt();
+          for (var i = 1; i < rows.length; i++) {
+            final dropId = (rows[i]['id'] as num).toInt();
+            await db.update(
+              'sale_items',
+              {'productId': keepId},
+              where: 'productId = ?',
+              whereArgs: [dropId],
+            );
+            await db.delete('products', where: 'id = ?', whereArgs: [dropId]);
+          }
+        }
+      }
+
+      await db.execute('''
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_products_barcode_unique
+        ON products (barcode)
+        WHERE barcode IS NOT NULL AND TRIM(barcode) <> ''
+      ''');
+    }
   }
 
   Future _createDB(Database db, int version) async {
@@ -121,6 +164,12 @@ class DatabaseHelper {
     ''');
 
     await db.execute('''
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_products_barcode_unique
+      ON products (barcode)
+      WHERE barcode IS NOT NULL AND TRIM(barcode) <> ''
+    ''');
+
+    await db.execute('''
       CREATE TABLE deleted_products (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         remote_id INTEGER NOT NULL UNIQUE,
@@ -140,21 +189,6 @@ class DatabaseHelper {
         name TEXT NOT NULL UNIQUE
       )
     ''');
-
-    final initialCategories = [
-      'Narguile',
-      'Essências',
-      'Carvão',
-      'Isqueiros',
-      'Charutos',
-      'Juices',
-      'Vapes',
-      'Acessórios',
-      'Outros',
-    ];
-    for (var cat in initialCategories) {
-      await db.insert('categories', {'name': cat});
-    }
 
     await db.execute('''
       CREATE TABLE sales (
@@ -201,10 +235,25 @@ class DatabaseHelper {
   // Product methods
   Future<int> insertProduct(Product product) async {
     final db = await instance.database;
-    final map = product.toMap();
-    map['last_updated'] = DateTime.now().toUtc().toIso8601String();
-    map['sync_status'] = 'pending';
-    return await db.insert('products', map);
+    final normalizedBarcode = normalizeBarcode(product.barcode);
+    return await db.transaction((txn) async {
+      if (normalizedBarcode != null) {
+        final existing = await txn.query(
+          'products',
+          where: 'barcode = ?',
+          whereArgs: [normalizedBarcode],
+          limit: 1,
+        );
+        if (existing.isNotEmpty) {
+          throw DuplicateBarcodeException(Product.fromMap(existing.first));
+        }
+      }
+      final map = product.toMap();
+      map['barcode'] = normalizedBarcode;
+      map['last_updated'] = DateTime.now().toUtc().toIso8601String();
+      map['sync_status'] = 'pending';
+      return await txn.insert('products', map);
+    });
   }
 
   Future<List<Product>> getAllProducts() async {
@@ -214,11 +263,14 @@ class DatabaseHelper {
   }
 
   Future<Product?> getProductByBarcode(String barcode) async {
+    final normalized = normalizeBarcode(barcode);
+    if (normalized == null) return null;
     final db = await instance.database;
     final maps = await db.query(
       'products',
       where: 'barcode = ?',
-      whereArgs: [barcode],
+      whereArgs: [normalized],
+      limit: 1,
     );
 
     if (maps.isNotEmpty) {
@@ -230,15 +282,30 @@ class DatabaseHelper {
 
   Future<int> updateProduct(Product product) async {
     final db = await instance.database;
-    final map = product.toMap();
-    map['last_updated'] = DateTime.now().toUtc().toIso8601String();
-    map['sync_status'] = 'pending';
-    return await db.update(
-      'products',
-      map,
-      where: 'id = ?',
-      whereArgs: [product.id],
-    );
+    final normalizedBarcode = normalizeBarcode(product.barcode);
+    return await db.transaction((txn) async {
+      if (normalizedBarcode != null) {
+        final existing = await txn.query(
+          'products',
+          where: 'barcode = ? AND id != ?',
+          whereArgs: [normalizedBarcode, product.id ?? -1],
+          limit: 1,
+        );
+        if (existing.isNotEmpty) {
+          throw DuplicateBarcodeException(Product.fromMap(existing.first));
+        }
+      }
+      final map = product.toMap();
+      map['barcode'] = normalizedBarcode;
+      map['last_updated'] = DateTime.now().toUtc().toIso8601String();
+      map['sync_status'] = 'pending';
+      return await txn.update(
+        'products',
+        map,
+        where: 'id = ?',
+        whereArgs: [product.id],
+      );
+    });
   }
 
   Future<int> deleteProduct(int id) async {
@@ -384,13 +451,13 @@ class DatabaseHelper {
       return double.tryParse(v.toString()) ?? 0.0;
     }
 
-    final barcode = remote['barcode']?.toString();
+    final barcode = normalizeBarcode(remote['barcode']?.toString());
     final remoteLastUpdated =
         remote['last_updated']?.toString() ?? DateTime.now().toUtc().toIso8601String();
 
     final localValues = <String, dynamic>{
       'name': remote['name']?.toString() ?? '',
-      'barcode': (barcode != null && barcode.isNotEmpty) ? barcode : null,
+      'barcode': barcode,
       'price': toDouble(remote['price']),
       'cost': toDouble(remote['cost']),
       'expenses': toDouble(remote['expenses']),
@@ -622,10 +689,10 @@ class DatabaseHelper {
   Future<int> deleteCategory(String name) async {
     final db = await instance.database;
     final now = DateTime.now().toUtc().toIso8601String();
-    // 1. Move products in this category to 'Outros' and mark pending sync
+    // 1. Clear category on products that used it and mark pending sync
     await db.update(
       'products',
-      {'category': 'Outros', 'last_updated': now, 'sync_status': 'pending'},
+      {'category': null, 'last_updated': now, 'sync_status': 'pending'},
       where: 'category = ?',
       whereArgs: [name],
     );
