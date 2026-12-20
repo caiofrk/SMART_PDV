@@ -49,6 +49,7 @@ class SyncService {
   final ValueNotifier<String?> lastError = ValueNotifier<String?>(null);
   final ValueNotifier<DateTime?> lastSyncedAt = ValueNotifier<DateTime?>(null);
   VoidCallback? onDataPulled;
+  bool _resyncRequested = false;
 
   SyncService._init();
 
@@ -103,6 +104,7 @@ class SyncService {
 
   Future<SyncResult> syncDelta() async {
     if (isSyncing.value) {
+      _resyncRequested = true;
       return const SyncResult(
         success: false,
         errorMessage: 'Sincronização já está em andamento.',
@@ -382,6 +384,10 @@ class SyncService {
     } finally {
       isSyncing.value = false;
       await updatePendingCount();
+      if (_resyncRequested) {
+        _resyncRequested = false;
+        unawaited(syncDelta());
+      }
     }
   }
 }
